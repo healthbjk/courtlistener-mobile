@@ -28,7 +28,8 @@ data class BrowserUiState(
     val isOnPacerSite: Boolean = false,
     val currentCourt: String? = null,
     val currentPacerCaseId: String? = null,
-    val lastUploadMessage: String? = null
+    val lastUploadMessage: String? = null,
+    val navigationRequest: String? = null
 )
 
 @HiltViewModel
@@ -167,5 +168,62 @@ class BrowserViewModel @Inject constructor(
 
     fun clearMessage() {
         _uiState.value = _uiState.value.copy(lastUploadMessage = null)
+    }
+
+    fun clearNavigationRequest() {
+        _uiState.value = _uiState.value.copy(navigationRequest = null)
+    }
+
+    /**
+     * Resolves user input from the URL bar into a navigable URL.
+     * Supports:
+     * - Full URLs (https://...)
+     * - CourtListener docket IDs (numeric, e.g. "8903924")
+     * - Case numbers with court (e.g. "dcd 1:21-cv-02130" or "okwd 5:16-cv-00432")
+     * - PACER case IDs with court (e.g. "dcd pacer:178502")
+     * - Plain search terms → CourtListener search
+     */
+    fun navigateTo(input: String) {
+        val trimmed = input.trim()
+        if (trimmed.isBlank()) return
+
+        val url = resolveInput(trimmed)
+        _uiState.value = _uiState.value.copy(navigationRequest = url)
+    }
+
+    private fun resolveInput(input: String): String {
+        // Already a URL
+        if (input.startsWith("http://") || input.startsWith("https://")) {
+            return input
+        }
+
+        // Pure numeric → CourtListener docket ID
+        if (input.all { it.isDigit() }) {
+            return "https://www.courtlistener.com/docket/${input}/"
+        }
+
+        // "court case_number" pattern, e.g. "dcd 1:21-cv-02130"
+        val courtCasePattern = Regex("""^(\w+)\s+([\d:]+-.+-\d+)$""")
+        courtCasePattern.find(input)?.let { match ->
+            val court = match.groupValues[1]
+            val caseNumber = match.groupValues[2]
+            return "https://www.courtlistener.com/docket/?q=&court=${court}&case_name=&docket_number=${caseNumber}"
+        }
+
+        // "court pacer:id" pattern, e.g. "dcd pacer:178502"
+        val pacerIdPattern = Regex("""^(\w+)\s+pacer:(\d+)$""", RegexOption.IGNORE_CASE)
+        pacerIdPattern.find(input)?.let { match ->
+            val court = match.groupValues[1]
+            val pacerCaseId = match.groupValues[2]
+            return "https://ecf.${court}.uscourts.gov/cgi-bin/DktRpt.pl?${pacerCaseId}"
+        }
+
+        // Looks like a case number without court (contains dashes and colons)
+        if (input.matches(Regex("""[\d:]+-.+-\d+"""))) {
+            return "https://www.courtlistener.com/docket/?q=&docket_number=${input}"
+        }
+
+        // Default: CourtListener search
+        return "https://www.courtlistener.com/?q=${java.net.URLEncoder.encode(input, "UTF-8")}&type=r"
     }
 }

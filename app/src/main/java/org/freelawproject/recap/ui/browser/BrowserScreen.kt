@@ -16,24 +16,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,20 +46,43 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserScreen(
     viewModel: BrowserViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var webView by remember { mutableStateOf<WebView?>(null) }
+    val focusManager = LocalFocusManager.current
+
+    // Track URL bar text separately so user can edit it
+    var urlBarValue by remember { mutableStateOf(TextFieldValue(uiState.currentUrl)) }
+    var isUrlBarFocused by remember { mutableStateOf(false) }
+
+    // Sync URL bar with page navigation (only when not focused/editing)
+    LaunchedEffect(uiState.currentUrl) {
+        if (!isUrlBarFocused) {
+            urlBarValue = TextFieldValue(uiState.currentUrl)
+        }
+    }
+
+    // Handle navigation requests from ViewModel
+    LaunchedEffect(uiState.navigationRequest) {
+        uiState.navigationRequest?.let { url ->
+            webView?.loadUrl(url)
+            viewModel.clearNavigationRequest()
+        }
+    }
 
     // Auto-dismiss snackbar
     LaunchedEffect(uiState.lastUploadMessage) {
@@ -67,50 +93,89 @@ fun BrowserScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top bar with URL and PACER indicator
-        TopAppBar(
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (uiState.isOnPacerSite) {
+        // URL bar + nav controls
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { webView?.goBack() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = { webView?.goForward() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            OutlinedTextField(
+                value = urlBarValue,
+                onValueChange = { urlBarValue = it },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .onFocusChanged { focusState ->
+                        isUrlBarFocused = focusState.isFocused
+                        if (focusState.isFocused) {
+                            // Select all text when focused
+                            urlBarValue = urlBarValue.copy(
+                                selection = TextRange(0, urlBarValue.text.length)
+                            )
+                        }
+                    },
+                textStyle = MaterialTheme.typography.bodySmall,
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = Color.Transparent
+                ),
+                placeholder = {
+                    Text(
+                        "URL, docket ID, case number, or search",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                leadingIcon = if (uiState.isOnPacerSite && !isUrlBarFocused) {
+                    {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF4CAF50))
                         )
-                        Text(
-                            text = " RECAP ",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF4CAF50)
-                        )
                     }
-                    Text(
-                        text = uiState.currentUrl,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            },
-            actions = {
-                IconButton(onClick = { webView?.goBack() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                }
-                IconButton(onClick = { webView?.goForward() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward")
-                }
-                IconButton(onClick = { webView?.reload() }) {
-                    Icon(Icons.Default.Refresh, "Reload")
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
+                } else {
+                    null
+                },
+                trailingIcon = {
+                    if (isUrlBarFocused && urlBarValue.text.isNotEmpty()) {
+                        IconButton(onClick = {
+                            urlBarValue = TextFieldValue("")
+                        }) {
+                            Icon(Icons.Default.Clear, "Clear",
+                                modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        viewModel.navigateTo(urlBarValue.text)
+                        focusManager.clearFocus()
+                    }
+                )
             )
-        )
+
+            IconButton(onClick = { webView?.reload() }) {
+                Icon(Icons.Default.Refresh, "Reload",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
 
         // RECAP active banner
         AnimatedVisibility(
@@ -142,24 +207,18 @@ fun BrowserScreen(
             )
 
             // Upload status snackbar
-            AnimatedVisibility(
-                visible = uiState.lastUploadMessage != null,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(16.dp),
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-            ) {
-                uiState.lastUploadMessage?.let { message ->
-                    Snackbar(
-                        action = {
-                            TextButton(onClick = { viewModel.clearMessage() }) {
-                                Text("Dismiss")
-                            }
+            if (uiState.lastUploadMessage != null) {
+                Snackbar(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(16.dp),
+                    action = {
+                        TextButton(onClick = { viewModel.clearMessage() }) {
+                            Text("Dismiss")
                         }
-                    ) {
-                        Text(message)
                     }
+                ) {
+                    Text(uiState.lastUploadMessage!!)
                 }
             }
         }
